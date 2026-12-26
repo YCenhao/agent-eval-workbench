@@ -44,6 +44,10 @@ export function runReference(example: Pick<DatasetCase, 'title' | 'input'>, conf
 
 export function evaluate(example: DatasetCase, configuration: Configuration): Evaluation {
   const trace = runReference(example, configuration, example.input.startsWith('[simulate timeout]'));
+  return scoreTrace(example, configuration, trace);
+}
+
+export function scoreTrace(example: DatasetCase, configuration: Configuration, trace: Trace): Evaluation {
   if (!trace.output || trace.spans.some(({ status }) => status === 'error')) {
     return { configuration, trace, status: 'error', assertions: [] };
   }
@@ -51,12 +55,16 @@ export function evaluate(example: DatasetCase, configuration: Configuration): Ev
   const assertions = example.assertions.map((assertion) => {
     if (assertion.kind === 'tool') {
       const span = trace.spans.find(({ kind, name }) => kind === 'tool' && name === assertion.value);
-      return { assertion, passed: !!span, spanId: span?.id ?? 'agent' };
+      return { assertion, passed: !!span, spanId: span?.id ?? trace.spans[0].id };
     }
     const passed = assertion.field === 'citations'
       ? output.citations.includes(assertion.value)
       : output.answer.includes(assertion.value);
-    return { assertion, passed, spanId: assertion.field === 'citations' ? 'tool' : 'model' };
+    const kind = assertion.field === 'citations' ? 'tool' : 'model';
+    // With several possible producers, show the root instead of guessing.
+    const spans = trace.spans.filter(span => span.kind === kind);
+    const source = spans.length === 1 ? spans[0] : undefined;
+    return { assertion, passed, spanId: source?.id ?? trace.spans[0].id };
   });
   return { configuration, trace, assertions, status: assertions.every(({ passed }) => passed) ? 'passed' : 'failed' };
 }

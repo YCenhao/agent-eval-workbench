@@ -1,3 +1,4 @@
+import { compareRecorded } from './recorded.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -35,10 +36,23 @@ if (!read.get('dataset')) {
   save('dataset', dataset);
   save('comparison', comparison);
   save('traces', [
-    ...comparison.cases.map(({ candidate }) => candidate.trace),
+    ...comparison.cases.flatMap(({ baseline, candidate }) => [candidate.trace, baseline.trace]),
     runReference({ title: 'Retrieval timeout example', input: '[simulate timeout] How do list keys work?' }, configurations[1], true),
   ]);
 }
+
+// Older installations store the initial experiment only under the current key.
+const current = get<Comparison | null>('comparison', null);
+if (current && !read.get('comparison:' + current.id)) save('comparison:' + current.id, current);
+
+const history = database.prepare(`
+  SELECT json_extract(value, '$.id') AS id,
+    json_extract(value, '$.createdAt') AS createdAt,
+    json_extract(value, '$.datasetVersion') AS datasetVersion,
+    json_extract(value, '$.cases[0].baseline.configuration.id') AS baseline,
+    json_extract(value, '$.cases[0].candidate.configuration.id') AS candidate
+  FROM documents WHERE key GLOB 'comparison:*' ORDER BY rowid DESC
+`);
 
 const app = express();
 app.use(express.json({ limit: '256kb' }));
@@ -47,6 +61,7 @@ app.get('/api/workspace', (_request, response) => {
     traces: get<Trace[]>('traces', []),
     dataset: get<Dataset>('dataset', { version: 1, cases: [] }),
     configurations,
+    history: history.all() as Workspace['history'],
     comparison: get<Comparison | null>('comparison', null),
   };
   response.json(workspace);
@@ -112,14 +127,39 @@ app.post('/api/dataset/cases', (request, response) => {
   return response.status(201).json(dataset);
 });
 
-app.post('/api/comparisons', (_request, response) => {
-  const comparison = makeComparison(get<Dataset>('dataset', { version: 1, cases: [] }));
+app.get('/api/comparisons/:id', (request, response) => {
+  const comparison = get<Comparison | null>('comparison:' + request.params.id, null);
+  if (!comparison) return response.status(404).json({ error: 'Comparison not found.' });
+  return response.json(comparison);
+});
+
+app.post('/api/comparisons', (request, response) => {
+  const dataset = get<Dataset>('dataset', { version: 1, cases: [] });
   const traces = get<Trace[]>('traces', []);
+  const { mode = 'reference', baseline, candidate } = request.body ?? {};
+  let comparison: Comparison;
+  if (mode === 'recorded') {
+    const versions = new Set(traces.map(trace => trace.version));
+    if (baseline === candidate || !versions.has(baseline) || !versions.has(candidate)) {
+      return response.status(400).json({ error: 'Choose two distinct recorded versions.' });
+    }
+    comparison = compareRecorded(dataset, traces, baseline, candidate);
+    if (!comparison.cases.length) {
+      return response.status(422).json({ error: 'No evaluation input has a trace in both versions. Add a matching trace or case.' });
+    }
+  } else if (mode === 'reference') {
+    comparison = makeComparison(dataset);
+  } else {
+    return response.status(400).json({ error: 'Unknown comparison mode.' });
+  }
   database.exec('BEGIN');
   try {
     save(`comparison:${comparison.id}`, comparison);
     save('comparison', comparison);
-    save('traces', [...comparison.cases.flatMap(({ baseline, candidate }) => [candidate.trace, baseline.trace]), ...traces]);
+    if (!comparison.recorded) {
+      const generated = comparison.cases.flatMap(({ baseline, candidate }) => [candidate.trace, baseline.trace]);
+      save('traces', [...generated, ...traces]);
+    }
     database.exec('COMMIT');
   } catch (error) {
     database.exec('ROLLBACK');

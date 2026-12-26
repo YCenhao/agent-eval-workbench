@@ -49,6 +49,8 @@ export type Comparison = {
   id: string;
   createdAt: string;
   datasetVersion: number;
+  recorded?: boolean;
+  skipped?: { title: string; missing: string[] }[];
   cases: { example: DatasetCase; baseline: Evaluation; candidate: Evaluation }[];
 };
 export type Workspace = {
@@ -56,4 +58,5 @@ export type Workspace = {
   dataset: Dataset;
   configurations: Configuration[];
   comparison: Comparison | null;
+  history: { id: string; createdAt: string; datasetVersion: number; baseline: string; candidate: string }[];
 };

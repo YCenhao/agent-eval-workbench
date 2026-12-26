@@ -25,6 +25,16 @@ npm start
 
 演示使用确定性的本地检索和答案拼接，步骤耗时是模拟值。无需 API Key。导入的调用链可以作为新用例的输入，重放由内置参考 Agent 执行。当前服务适合本地演示。部署到公共网络前需添加认证和访问控制。
 
+## v1.1 对比已记录的运行
+
+1. 在 **Traces → Import one trace** 导入下方 JSON。文件上限为 256 KB，每条记录需要唯一 ID。使用实际数据前请移除密钥和个人信息。
+2. 打开 **Comparisons → Score recorded traces**，选择 `agent-v1` 和 `external-v1`，点击 **Run comparison**。新数据库的三个示例中，只有 **Effect cleanup** 的输入与导入记录相同。它会显示为运行错误，另外两条可展开查看缺失版本。
+3. 使用 **Regressions** 或 **Errors** 筛选，展开用例检查输出和调用步骤。通过 **Saved comparisons** 查看历史快照。已有旧数据库若缺少基线，可先执行一次 **Run reference agent**。
+
+记录模式按版本和完整输入匹配，每组取 `createdAt` 最新的一条，直接检查已有输出与步骤。缺少任一版本的用例不计入通过率和平均耗时。没有可比较的用例时返回 422。内置示例耗时始终为模拟值。字段断言会打开对应类型的唯一步骤，存在多个可能来源时打开根节点。
+
+功能设计参考了 [Phoenix](https://github.com/Arize-ai/phoenix) 的数据集实验和 [Langfuse](https://github.com/langfuse/langfuse) 的调用记录评估。导入格式使用本项目的 JSON 结构。运行 `npm test` 可检查配对、回归与步骤定位。
+
 ## 接收外部运行记录
 
 `POST /api/traces` 接收一条完整的运行记录。步骤按父节点在前传入，第一步是唯一根节点。输入格式定义见 [domain.ts](./domain.ts)。
